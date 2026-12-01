@@ -1,3 +1,13 @@
 ﻿{
-  "Tools": []
+  "Tools": [
+    {
+      "Name": "RawCopy",
+      "Version": "",
+      "Role": "RawFileCopy",
+      "Method": "RawCopy",
+      "FileName": "RawCopy64.exe",
+      "Sha256": "",
+      "Arguments": ["/FileNamePath:{Source}", "/OutputPath:{OutputDir}", "/OutputName:{OutputName}"]
+    }
+  ]
 }
