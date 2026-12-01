@@ -2,7 +2,7 @@
   "Tools": [
     {
       "Name": "RawCopy",
-      "Version": "",
+      "Version": "1.0.0.22",
       "Role": "RawFileCopy",
       "Method": "RawCopy",
       "FileName": "RawCopy64.exe",
