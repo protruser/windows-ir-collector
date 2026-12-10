@@ -154,4 +154,82 @@ function Write-IRAcquisitionLog {
     [void](Add-LogLine -Path $script:LogState.AcquisitionPath -Line $line)
 }
 
-Export-ModuleMember -Function Initialize-IRLog, Write-IRCollectionLog, Write-IRAcquisitionLog
+# 목적: 파일 하나의 SHA-256을 계산한다(공유 읽기, 긴 경로 가능).
+# 입력: 전체 경로(\\?\ 접두사 가능). 출력: 대문자 16진수 문자열. 실패하면 예외.
+function Get-LogFileSha256 {
+    param([string]$Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $fs = $null
+    try {
+        $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $fs = New-Object IO.FileStream ($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share, 1048576)
+        $bytes = $sha.ComputeHash($fs)
+        return ([BitConverter]::ToString($bytes) -replace '-', '')
+    }
+    finally {
+        if ($fs) { $fs.Dispose() }
+        $sha.Dispose()
+    }
+}
+
+<#
+.SYNOPSIS
+    결과 루트 아래 모든 파일의 SHA-256 목록을 80_report\hashes.csv로 저장한다(증거 무결성 확인용).
+.DESCRIPTION
+    수집과 80_report 작성이 모두 끝난 뒤 맨 마지막에 한 번 호출한다. 이후에는 결과 폴더에 아무것도 쓰지 않는다
+    (collection_log 포함). 그래서 이 단계의 결과는 collection_log에 남기지 않고, 파일별 실패는 hashes.csv의
+    Error 열에 적는다. hashes.csv 자신은 목록에 넣지 않는다.
+    열: RelativePath, SizeBytes, Sha256, HashedTime_UTC, Error. UTF-8 BOM, 모든 값 큰따옴표. 경로 순 정렬.
+.OUTPUTS
+    {FullPath, FileCount, FailedCount}. 목록 저장 자체가 실패하면 FullPath는 빈 값과 Warning. 예외 없음.
+#>
+function Export-IRHashManifest {
+    [CmdletBinding()]
+    param()
+    $result = [pscustomobject]@{ FullPath = ''; FileCount = 0; FailedCount = 0 }
+    if ($null -eq $script:LogState) { Write-Warning 'Initialize-IRLog를 먼저 호출하세요.'; return $result }
+
+    $root = $script:LogState.OutputRoot.TrimEnd('\')
+    $manifestPath = Join-Path (Join-Path $root '80_report') 'hashes.csv'
+    # 260자를 넘는 결과 경로도 읽을 수 있게 \\?\ 접두사로 열거한다.
+    $longRoot = if ($root.StartsWith('\\?\')) { $root } elseif ($root.StartsWith('\\')) { '\\?\UNC\' + $root.Substring(2) } else { '\\?\' + $root }
+    $columns = @('RelativePath', 'SizeBytes', 'Sha256', 'HashedTime_UTC', 'Error')
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append((ConvertTo-LogCsvLine -Values $columns))
+
+    $files = @()
+    try {
+        $files = @([IO.Directory]::EnumerateFiles($longRoot, '*', [IO.SearchOption]::AllDirectories) | Sort-Object)
+    }
+    catch {
+        Write-Warning ("결과 파일 목록 조회 실패: {0} ({1})" -f $root, $_.Exception.Message)
+    }
+
+    foreach ($f in $files) {
+        $rel = $f.Substring($longRoot.Length).TrimStart('\')
+        if ($rel -ieq '80_report\hashes.csv') { continue }
+        $size = ''; $hash = ''; $err = ''
+        try {
+            $size = (New-Object IO.FileInfo ($f)).Length
+            $hash = Get-LogFileSha256 -Path $f
+        }
+        catch {
+            $err = $_.Exception.Message
+            $result.FailedCount++
+        }
+        $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture) + 'Z'
+        [void]$sb.Append((ConvertTo-LogCsvLine -Values @($rel, $size, $hash, $now, $err)))
+        $result.FileCount++
+    }
+
+    try {
+        [IO.File]::WriteAllText($manifestPath, $sb.ToString(), (New-Object Text.UTF8Encoding $true))
+        $result.FullPath = $manifestPath
+    }
+    catch {
+        Write-Warning ("hashes.csv 저장 실패: {0} ({1})" -f $manifestPath, $_.Exception.Message)
+    }
+    return $result
+}
+
+Export-ModuleMember -Function Initialize-IRLog, Write-IRCollectionLog, Write-IRAcquisitionLog, Export-IRHashManifest

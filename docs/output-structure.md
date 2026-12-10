@@ -98,8 +98,9 @@
     ├─ collection_log.csv                            항목·출처·시작/종료 시각·상태·사유·결과 파일
     ├─ acquisition.csv                               원본 위치·원래 이름·취득 방식(Method: RawCopy, RegSave, FileCopy, WevtutilExport, Query)
     │                                                메모리 도구용 Method 값은 도구 확정 후 추가
-    └─ summary.txt                                   맨 위: 개발용 설정으로 꺼진 모듈, 사전 점검 경고
-                                                     이어서: 상태별 건수, 실패·부분 수집 항목 요약
+    ├─ summary.txt                                   맨 위: 개발용 설정으로 꺼진 모듈, 사전 점검 경고
+    │                                                이어서: 상태별 건수, 실패·부분 수집 항목 요약
+    └─ hashes.csv                                    결과 폴더 전체 파일의 SHA-256 목록(맨 마지막에 생성)
 ```
 
 ---
@@ -488,6 +489,20 @@ SID는 있는데 계정 이름으로 바꿀 수 없으면 `UserName`은 비우�
 - `Method`: `RawCopy`, `RegSave`, `FileCopy`, `WevtutilExport`, `Query` 중 하나. 메모리 수집 도구용 값은 도구가 정해지면 추가한다.
 - 실제로 복사·내보낸 파일만 기록한다. 원래 없을 수 있는 보조 파일(-wal, -journal, .LOG1, .LOG2)이 없으면 기록하지 않는다.
 - acquisition의 Status는 파일 확보 결과이며, 항목 상태와 다를 수 있다. 예: 0건 EVTX는 collection_log EMPTY, acquisition SUCCESS
+
+**hashes.csv**
+
+```csv
+"RelativePath","SizeBytes","Sha256","HashedTime_UTC","Error"
+"10_volatile\processes.csv","48213","9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08","2026-12-01T03:02:10.120Z",""
+"30_memory\memory.raw","17179869184","2C26B46B68FFC68FF99B453C1D30413413422D706483BFA0F98A5E886266E7AE","2026-12-01T03:03:41.500Z",""
+```
+
+- 목적: 수집 직후 결과물의 무결성 확인(전달·보관 뒤 다시 계산해 비교).
+- 수집과 summary.txt 작성이 모두 끝난 뒤 맨 마지막에 만든다. 이후에는 결과 폴더에 아무것도 쓰지 않는다.
+- 대상: 결과 루트 아래 모든 파일(collection_log.csv, acquisition.csv, summary.txt 포함). hashes.csv 자신은 제외.
+- `RelativePath`: 결과 루트 기준 상대 경로, 정렬 순. `Sha256`: 대문자 16진수.
+- `Error`: 해시를 계산하지 못한 파일만 오류 메시지(이때 `Sha256`은 빈 값). 이 단계는 collection_log에 행을 남기지 않는다(남기면 collection_log의 해시가 달라지므로).
 
 ## 6. JSON
 

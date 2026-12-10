@@ -153,7 +153,8 @@ function Invoke-IRMemory {
         'Invoke-IRCollectionItem',
         'Write-IRAcquisitionLog',
         'Get-IRTool',
-        'Invoke-IRTool'
+        'Invoke-IRTool',
+        'Get-IRMemoryRequiredByte'
     )
     foreach ($cmd in $requiredCommands) {
         if (-not (Get-Command -Name $cmd -ErrorAction SilentlyContinue)) {
@@ -170,7 +171,6 @@ function Invoke-IRMemory {
         $imageRelPath = '30_memory\memory.raw'
         $metaRelPath = '30_memory\memory_meta.json'
         $toolOutputRelPath = '30_memory\winpmem_output.json'
-        $spaceMarginBytes = [long]2GB   # raw 이미지 = RAM + 장치 예약 구간(시험: RAM 4.0GB → 5GiB)
         $startTime = Get-IRUtcNow
 
         $memDir = New-IROutputDirectory -RelativePath '30_memory'
@@ -219,7 +219,8 @@ function Invoke-IRMemory {
         }
 
         # 3) 저장 볼륨 파일시스템(FAT32 4GB 제한) 및 가용 공간 점검
-        $requiredBytes = if ($ramBytes -gt 0) { $ramBytes + $spaceMarginBytes } else { [long]0 }
+        # 필요 공간 = 물리 메모리 + 여유분. 사전 점검(Precheck.psm1)과 같은 함수로 계산한다.
+        $requiredBytes = Get-IRMemoryRequiredByte -PhysicalMemoryBytes $ramBytes
         $volCheck = Test-IRMemoryOutputVolume -OutputDir $memDir -RequiredBytes $requiredBytes
         if (-not $volCheck.CanWrite) {
             $endTime = Get-IRUtcNow

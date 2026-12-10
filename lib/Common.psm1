@@ -732,6 +732,19 @@ function Copy-IRFileRaw {
         else {
             $msg = 'RawCopy 실패: exit={0} {1}' -f $r.ExitCode, $out
         }
+        # 실패했는데 부분 파일이 남아 있으면 지운다. 남겨 두면 다음 방식(일반 복사, CreateNew)이
+        # '파일이 이미 있음'으로 함께 실패한다. Copy-IRFile이 시작 전에 대상이 없음을 확인하므로
+        # 이 파일은 방금 RawCopy가 만든 것이다.
+        $longDest = ConvertTo-IRLongPath -Path $Destination
+        if ([IO.File]::Exists($longDest)) {
+            try {
+                [IO.File]::Delete($longDest)
+                $msg += ' (부분 결과 파일 삭제함)'
+            }
+            catch {
+                $msg += (' (부분 결과 파일 삭제 실패: {0})' -f $_.Exception.Message)
+            }
+        }
         return [pscustomobject]@{ Success = $false; ErrorCode = 'QueryFailed'; Message = $msg }
     }
     return [pscustomobject]@{ Success = $true; ErrorCode = ''; Message = '' }

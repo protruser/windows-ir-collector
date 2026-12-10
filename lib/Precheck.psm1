@@ -2,7 +2,7 @@
 <#
     Precheck.psm1
     수집 전 점검(TR-02): 관리자 권한, OS 빌드(23H2·24H2 x64), PowerShell 64비트, 저장 경로,
-    시스템 드라이브 저장 여부, 가용 공간(물리 메모리 크기 이상).
+    시스템 드라이브 저장 여부, 가용 공간(물리 메모리 + 여유분 2GB 이상, Get-IRMemoryRequiredByte).
     점검은 결과 루트를 만들기 전에 하므로 결과만 돌려주고, 로그 기록은 결과 루트를 만든 뒤
     Write-IRPrecheckLog로 한다(Log.psm1 필요).
     대상 시스템에 파일을 쓰지 않는다. 쓰기 시험은 OutputPath 안에서만 하고 바로 지운다.
@@ -12,6 +12,25 @@ Set-StrictMode -Version 2.0
 
 $script:SupportedBuilds = @{ 22631 = '23H2'; 26100 = '24H2' }
 $script:Invariant = [Globalization.CultureInfo]::InvariantCulture
+# raw 메모리 이미지는 주소 공간의 장치 예약 구간까지 채워 RAM보다 크다(시험: RAM 4.0GB → 5GiB).
+# 사전 점검과 30_Memory가 같은 기준을 쓰도록 여유분을 여기 한 곳에 둔다.
+$script:MemoryMarginBytes = [long]2GB
+
+<#
+.SYNOPSIS
+    메모리 이미지 저장에 필요한 공간(바이트)을 계산한다. 사전 점검과 30_Memory가 함께 쓴다.
+.PARAMETER PhysicalMemoryBytes
+    물리 메모리 크기(Win32_ComputerSystem.TotalPhysicalMemory).
+.OUTPUTS
+    [long] 물리 메모리 + 여유분(2GB). 입력이 0 이하면 0(점검 불가).
+#>
+function Get-IRMemoryRequiredByte {
+    [CmdletBinding()]
+    [OutputType([long])]
+    param([Parameter(Mandatory = $true)][long]$PhysicalMemoryBytes)
+    if ($PhysicalMemoryBytes -le 0) { return [long]0 }
+    return [long]($PhysicalMemoryBytes + $script:MemoryMarginBytes)
+}
 
 # 목적: 현재 시각을 UTC 문자열로(Common.psm1보다 먼저 쓰일 수 있어 내부에 둔다).
 function Get-PrecheckUtcNow {
@@ -49,7 +68,7 @@ function Format-PrecheckSize {
 .OUTPUTS
     {CanContinue, SkipMemory, Results}.
     CanContinue=$false: 중단 조건(관리자 권한 없음, 32비트 PowerShell, 저장 경로 없음·쓰기 불가)에 해당.
-    SkipMemory=$true: 가용 공간이 물리 메모리보다 작거나 확인할 수 없음(메모리 수집만 건너뜀).
+    SkipMemory=$true: 가용 공간이 물리 메모리 + 여유분보다 작거나 확인할 수 없음(메모리 수집만 건너뜀).
     Results: [{Check, Source, Passed, Action, Detail, StartTime_UTC, EndTime_UTC}]
       Action: None(통과), Stop(중단), Warn(경고 후 진행), SkipMemory(메모리 수집만 건너뜀).
 #>
@@ -139,7 +158,7 @@ function Test-IRPrerequisite {
         $detail = if ($onSystem) { "저장 경로가 시스템 드라이브($sysRoot)입니다. 외부 매체 저장이 원칙입니다(발주처 Q9)." } else { "output root $root" }
         $results.Add((ConvertTo-PrecheckResult -Check 'system_drive' -Source $fullPath -Passed (-not $onSystem) -Action 'Warn' -Detail $detail -Start $start))
 
-        # 6. 가용 공간 >= 물리 메모리
+        # 6. 가용 공간 >= 물리 메모리 + 여유분(30_Memory와 같은 기준)
         $start = Get-PrecheckUtcNow
         try {
             $ram = [double](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory
@@ -150,9 +169,10 @@ function Test-IRPrerequisite {
                 $results.Add((ConvertTo-PrecheckResult -Check 'free_space' -Source $root -Passed $false -Action 'SkipMemory' -Detail $detail -Start $start))
             }
             else {
-                $enough = ($free -ge $ram)
-                $detail = 'free {0} / physical memory {1}' -f (Format-PrecheckSize -Bytes $free), (Format-PrecheckSize -Bytes $ram)
-                if (-not $enough) { $detail = '가용 공간이 물리 메모리보다 작습니다. 메모리 수집을 건너뜁니다: ' + $detail }
+                $required = Get-IRMemoryRequiredByte -PhysicalMemoryBytes ([long]$ram)
+                $enough = ($free -ge $required)
+                $detail = 'free {0} / required {1} (physical memory {2} + margin {3})' -f (Format-PrecheckSize -Bytes $free), (Format-PrecheckSize -Bytes $required), (Format-PrecheckSize -Bytes $ram), (Format-PrecheckSize -Bytes $script:MemoryMarginBytes)
+                if (-not $enough) { $detail = '가용 공간이 메모리 이미지 필요 공간(물리 메모리 + 여유분)보다 작습니다. 메모리 수집을 건너뜁니다: ' + $detail }
                 $results.Add((ConvertTo-PrecheckResult -Check 'free_space' -Source $root -Passed $enough -Action 'SkipMemory' -Detail $detail -Start $start))
             }
         }
@@ -205,4 +225,4 @@ function Write-IRPrecheckLog {
     }
 }
 
-Export-ModuleMember -Function Test-IRPrerequisite, Write-IRPrecheckLog
+Export-ModuleMember -Function Test-IRPrerequisite, Write-IRPrecheckLog, Get-IRMemoryRequiredByte
